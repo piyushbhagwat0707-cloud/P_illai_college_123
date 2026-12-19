@@ -1,0 +1,297 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable zero-trust helper primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'piyushbhagwat0707@gmail.com'
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isPublicStatus(status) {
+      return status == 'Approved' || status == 'Solved';
+    }
+
+    function isValidCategory(category) {
+      return category in [
+        'Healthcare',
+        'Education',
+        'Agriculture',
+        'Fintech',
+        'Environment',
+        'Smart Cities',
+        'Other'
+      ];
+    }
+
+    function isValidDifficulty(difficulty) {
+      return difficulty in ['Easy', 'Medium', 'Hard'];
+    }
+
+    function isValidStatus(status) {
+      return status in ['Pending', 'Approved', 'Rejected', 'Solved'];
+    }
+
+    function isValidTags(tags) {
+      return tags is list
+        && tags.size() <= 10
+        && (tags.size() == 0 || (tags[0] is string && tags[0].size() >= 1 && tags[0].size() <= 40));
+    }
+
+    function isValidAttachmentUrl(url) {
+      return url is string
+        && url.size() <= 2000
+        && (url == '' || url.matches('^https://.*'));
+    }
+
+    function isValidProblem(data, problemId) {
+      return data.keys().hasAll([
+          'id', 'title', 'category', 'description', 'targetUsers', 'expectedOutcome',
+          'difficulty', 'tags', 'status', 'submitterName', 'organization', 'authorUid',
+          'upvoteCount', 'commentCount', 'hasAttachment', 'attachmentName',
+          'attachmentType', 'attachmentSize', 'attachmentUrl', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'category', 'description', 'targetUsers', 'expectedOutcome',
+          'difficulty', 'tags', 'status', 'submitterName', 'organization', 'authorUid',
+          'upvoteCount', 'commentCount', 'hasAttachment', 'attachmentName',
+          'attachmentType', 'attachmentSize', 'attachmentUrl', 'createdAt', 'updatedAt'
+        ])
+        && data.id == problemId
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 5 && data.title.size() <= 120
+        && isValidCategory(data.category)
+        && data.description is string && data.description.size() >= 20 && data.description.size() <= 10000
+        && data.targetUsers is string && data.targetUsers.size() <= 1000
+        && data.expectedOutcome is string && data.expectedOutcome.size() <= 2000
+        && isValidDifficulty(data.difficulty)
+        && isValidTags(data.tags)
+        && isValidStatus(data.status)
+        && data.submitterName is string && data.submitterName.size() >= 2 && data.submitterName.size() <= 100
+        && data.organization is string && data.organization.size() <= 150
+        && data.authorUid is string && isValidId(data.authorUid)
+        && data.upvoteCount is int && data.upvoteCount >= 0 && data.upvoteCount <= 1000000
+        && data.commentCount is int && data.commentCount >= 0 && data.commentCount <= 1000000
+        && data.hasAttachment is bool
+        && data.attachmentName is string && data.attachmentName.size() <= 200
+        && data.attachmentType is string && data.attachmentType.size() <= 120
+        && data.attachmentSize is int && data.attachmentSize >= 0 && data.attachmentSize <= 10485760
+        && isValidAttachmentUrl(data.attachmentUrl)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidContact(data) {
+      return data.keys().hasAll(['email', 'authorUid', 'wantsEmailConfirmation', 'createdAt'])
+        && data.keys().hasOnly(['email', 'authorUid', 'wantsEmailConfirmation', 'createdAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
+        && data.authorUid is string && isValidId(data.authorUid)
+        && data.wantsEmailConfirmation is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUpvote(data, userId) {
+      return data.keys().hasAll(['userId', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'createdAt'])
+        && data.userId == userId
+        && isValidId(data.userId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidComment(data, commentId) {
+      return data.keys().hasAll(['id', 'authorUid', 'authorName', 'body', 'createdAt'])
+        && data.keys().hasOnly(['id', 'authorUid', 'authorName', 'body', 'createdAt'])
+        && data.id == commentId
+        && isValidId(data.id)
+        && data.authorUid is string && isValidId(data.authorUid)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && data.body is string && data.body.size() >= 2 && data.body.size() <= 2000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPortalSettings(data) {
+      return data.keys().hasAll(['googleFormUrl', 'googleFormTitle', 'googleFormDescription', 'updatedAt'])
+        && data.keys().hasOnly(['googleFormUrl', 'googleFormTitle', 'googleFormDescription', 'updatedAt'])
+        && data.googleFormUrl is string
+        && data.googleFormUrl.size() <= 1000
+        && (data.googleFormUrl == '' || data.googleFormUrl.matches('^https://(docs\\.google\\.com/forms/|forms\\.gle/).*'))
+        && data.googleFormTitle is string && data.googleFormTitle.size() <= 120
+        && data.googleFormDescription is string && data.googleFormDescription.size() <= 500
+        && data.updatedAt is timestamp;
+    }
+
+    // Public portal settings (Google Form URL & heading; writable only by verified admins)
+    match /settings/{docId} {
+      allow get: if docId == 'portal';
+      allow list, delete: if false;
+      allow create, update: if isAdmin()
+        && docId == 'portal'
+        && isValidPortalSettings(incoming())
+        && incoming().updatedAt == request.time;
+    }
+
+    // Admin role marker collection (read self only; manage in Firebase Console)
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && request.auth.uid == uid;
+      allow list, create, update, delete: if false;
+    }
+
+    // Public problem statements collection (PII isolated in private/contact)
+    match /problems/{problemId} {
+      allow get: if isValidId(problemId) && (
+        isPublicStatus(existing().status)
+        || isAdmin()
+        || (isSignedIn() && existing().authorUid == request.auth.uid)
+      );
+
+      allow list: if isPublicStatus(resource.data.status)
+        || isAdmin()
+        || (isSignedIn() && resource.data.authorUid == request.auth.uid);
+
+      allow create: if isAdmin()
+        && isValidId(problemId)
+        && isValidProblem(incoming(), problemId)
+        && incoming().authorUid == request.auth.uid
+        && incoming().upvoteCount == 0
+        && incoming().commentCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(problemId)
+        && isValidProblem(incoming(), problemId)
+        && incoming().id == existing().id
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Admin can edit metadata and transition workflow statuses
+          isAdmin()
+          // Tier 2: Submitter can edit own Pending submission (cannot self-approve or alter counters)
+          || (
+            existing().authorUid == request.auth.uid
+            && existing().status == 'Pending'
+            && incoming().status == 'Pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'category', 'description', 'targetUsers', 'expectedOutcome',
+              'difficulty', 'tags', 'organization', 'updatedAt'
+            ])
+          )
+          // Tier 2: Atomic upvote toggle synchronized with /upvotes/{uid}
+          || (
+            isPublicStatus(existing().status)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['upvoteCount', 'updatedAt'])
+            && (
+              (
+                incoming().upvoteCount == existing().upvoteCount + 1
+                && !exists(/databases/$(database)/documents/problems/$(problemId)/upvotes/$(request.auth.uid))
+                && existsAfter(/databases/$(database)/documents/problems/$(problemId)/upvotes/$(request.auth.uid))
+              )
+              || (
+                incoming().upvoteCount == existing().upvoteCount - 1
+                && exists(/databases/$(database)/documents/problems/$(problemId)/upvotes/$(request.auth.uid))
+                && !existsAfter(/databases/$(database)/documents/problems/$(problemId)/upvotes/$(request.auth.uid))
+              )
+            )
+          )
+          // Tier 2: Comment counter increment on public problems
+          || (
+            isPublicStatus(existing().status)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['commentCount', 'updatedAt'])
+            && incoming().commentCount == existing().commentCount + 1
+          )
+        );
+
+      allow delete: if isValidId(problemId) && isAdmin();
+
+      // Private PII subcollection (email & confirmation preference)
+      match /private/{docId} {
+        allow get: if isValidId(problemId) && docId == 'contact' && (
+          isAdmin()
+          || (isSignedIn() && existing().authorUid == request.auth.uid)
+        );
+        allow list: if false;
+        allow create: if isVerifiedUser()
+          && isValidId(problemId)
+          && docId == 'contact'
+          && isValidContact(incoming())
+          && incoming().authorUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/problems/$(problemId));
+        allow update: if false;
+        allow delete: if isValidId(problemId) && docId == 'contact' && isAdmin();
+      }
+
+      // Per-user upvote ledger (prevents duplicate votes)
+      match /upvotes/{userId} {
+        allow get: if isValidId(problemId) && isValidId(userId) && isSignedIn() && request.auth.uid == userId;
+        allow list: if false;
+        allow create: if isVerifiedUser()
+          && isValidId(problemId)
+          && isValidId(userId)
+          && request.auth.uid == userId
+          && isValidUpvote(incoming(), userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/problems/$(problemId))
+          && isPublicStatus(get(/databases/$(database)/documents/problems/$(problemId)).data.status);
+        allow delete: if isVerifiedUser()
+          && isValidId(problemId)
+          && isValidId(userId)
+          && request.auth.uid == userId;
+        allow update: if false;
+      }
+
+      // Discussion comments on approved or solved problems
+      match /comments/{commentId} {
+        allow get: if isValidId(problemId) && isValidId(commentId) && (
+          isAdmin()
+          || isPublicStatus(get(/databases/$(database)/documents/problems/$(problemId)).data.status)
+        );
+        allow list: if isValidId(problemId) && (
+          isAdmin()
+          || isPublicStatus(get(/databases/$(database)/documents/problems/$(problemId)).data.status)
+        );
+        allow create: if isVerifiedUser()
+          && isValidId(problemId)
+          && isValidId(commentId)
+          && isValidComment(incoming(), commentId)
+          && incoming().authorUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/problems/$(problemId))
+          && isPublicStatus(get(/databases/$(database)/documents/problems/$(problemId)).data.status);
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidId(problemId)
+          && isValidId(commentId)
+          && (isAdmin() || existing().authorUid == request.auth.uid);
+      }
+    }
+  }
+}

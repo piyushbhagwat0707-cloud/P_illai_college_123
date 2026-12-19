@@ -1,0 +1,295 @@
+{
+  "entities": {
+    "Problem": {
+      "title": "Problem",
+      "description": "Public hackathon problem statement submitted through the portal (PII isolated in private subcollection).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique human-readable submission identifier matching the document ID."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 120,
+          "description": "Concise title of the problem statement."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Healthcare",
+            "Education",
+            "Agriculture",
+            "Fintech",
+            "Environment",
+            "Smart Cities",
+            "Other"
+          ],
+          "description": "Domain category for the problem statement."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 10000,
+          "description": "Full detailed description of the problem."
+        },
+        "targetUsers": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Who is affected or target users."
+        },
+        "expectedOutcome": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Expected outcome or measurable impact."
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["Easy", "Medium", "Hard"],
+          "description": "Estimated complexity level."
+        },
+        "tags": {
+          "type": "array",
+          "description": "Up to 10 short topic tags."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "Approved", "Rejected", "Solved"],
+          "description": "Review workflow status."
+        },
+        "submitterName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Display name of submitter."
+        },
+        "organization": {
+          "type": "string",
+          "maxLength": 150,
+          "description": "College, department, or company name."
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of submitter."
+        },
+        "upvoteCount": {
+          "type": "integer",
+          "description": "Total number of upvotes."
+        },
+        "commentCount": {
+          "type": "integer",
+          "description": "Total number of discussion comments."
+        },
+        "hasAttachment": {
+          "type": "boolean",
+          "description": "Whether an attachment file is linked."
+        },
+        "attachmentName": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Original filename of uploaded attachment."
+        },
+        "attachmentType": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "MIME type of uploaded attachment."
+        },
+        "attachmentSize": {
+          "type": "integer",
+          "description": "File size in bytes (max 10 MB)."
+        },
+        "attachmentUrl": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "HTTPS download URL from Firebase Storage."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "category",
+        "description",
+        "targetUsers",
+        "expectedOutcome",
+        "difficulty",
+        "tags",
+        "status",
+        "submitterName",
+        "organization",
+        "authorUid",
+        "upvoteCount",
+        "commentCount",
+        "hasAttachment",
+        "attachmentName",
+        "attachmentType",
+        "attachmentSize",
+        "attachmentUrl",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProblemContact": {
+      "title": "ProblemContact",
+      "description": "Private PII record holding submitter email and confirmation preference.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "wantsEmailConfirmation": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "authorUid", "wantsEmailConfirmation", "createdAt"]
+    },
+    "Upvote": {
+      "title": "Upvote",
+      "description": "Per-user upvote marker preventing duplicate votes.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "Comment": {
+      "title": "Comment",
+      "description": "Public discussion comment on an approved or solved problem statement.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "body": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "authorUid", "authorName", "body", "createdAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Server-managed allowlist of admin user UIDs.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["role", "createdAt"]
+    },
+    "PortalSettings": {
+      "title": "PortalSettings",
+      "description": "Public portal configuration holding the Google Form link and heading.",
+      "type": "object",
+      "properties": {
+        "googleFormUrl": {
+          "type": "string",
+          "maxLength": 1000,
+          "pattern": "^(|https://(docs\\.google\\.com/forms/|forms\\.gle/).*)$"
+        },
+        "googleFormTitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "googleFormDescription": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["googleFormUrl", "googleFormTitle", "googleFormDescription", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/problems/{problemId}": {
+      "schema": { "$ref": "#/entities/Problem" },
+      "description": "Public problem statements (emails isolated in private/contact)."
+    },
+    "/problems/{problemId}/private/contact": {
+      "schema": { "$ref": "#/entities/ProblemContact" },
+      "description": "Private submitter email and notification preference, readable only by owner or admin."
+    },
+    "/problems/{problemId}/upvotes/{userId}": {
+      "schema": { "$ref": "#/entities/Upvote" },
+      "description": "Per-user upvote records synchronized atomically with parent upvoteCount."
+    },
+    "/problems/{problemId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/Comment" },
+      "description": "Public discussion comments linked to approved or solved problems."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Admin role marker documents (managed only via Firebase console)."
+    },
+    "/settings/{docId}": {
+      "schema": { "$ref": "#/entities/PortalSettings" },
+      "description": "Public portal settings such as the Google Form embed link (writable only by admins)."
+    }
+  }
+}

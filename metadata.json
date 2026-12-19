@@ -1,0 +1,6 @@
+{
+  "name": "PHCASC Hackocolypse Portal",
+  "description": "Problem statement submission, discovery, voting, and review portal for Pillai HOC College of Arts, Science & Commerce (Autonomous) Hackocolypse Hackathon.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

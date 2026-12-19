@@ -1,16 +1,23 @@
 import {
   AlertCircle,
+  ArrowLeft,
   CheckCircle2,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   FileText,
+  LayoutDashboard,
   Lock,
   LogIn,
   LogOut,
+  Menu,
+  Moon,
   Pencil,
   Plus,
   Search,
+  Sun,
   Trash2,
   Upload,
   X,
@@ -20,6 +27,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import { Link } from 'react-router-dom';
 import { StatusLabel, difficultyTextClass } from '../components/ProblemMeta';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import {
   createProblemSubmission,
   deleteProblemAdmin,
@@ -40,6 +48,7 @@ import {
 import {
   CATEGORIES,
   DIFFICULTIES,
+  EMAIL_PATTERN,
   MAX_DESCRIPTION_LENGTH,
   MAX_OUTCOME_LENGTH,
   MAX_TARGET_USERS_LENGTH,
@@ -65,16 +74,20 @@ interface AdminServerStatus {
 type AdminTab = 'manage' | 'upload' | 'form';
 
 export function AdminPage() {
-  const { user, isFirebaseAdmin, adminToken, setAdminToken, signInWithGoogle, logout } = useAuth();
+  const { user, isFirebaseAdmin, adminToken, adminEmail, setAdminToken, signInWithGoogle, logout } = useAuth();
+  const { theme, toggleTheme } = useTheme();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [serverStatus, setServerStatus] = useState<AdminServerStatus | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
+  const [emailInput, setEmailInput] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [gateError, setGateError] = useState<string | null>(null);
   const [gateSubmitting, setGateSubmitting] = useState(false);
 
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<AdminTab>('manage');
   const [problems, setProblems] = useState<Problem[]>([]);
   const [contacts, setContacts] = useState<Record<string, ProblemContact | null>>({});
@@ -158,9 +171,20 @@ export function AdminPage() {
     window.setTimeout(() => setFeedback(null), 3500);
   }
 
+  function handleSignOutAdmin() {
+    setAdminToken(null);
+    void fetch('/api/admin/logout', { method: 'POST' });
+  }
+
   async function handleGateSubmit(e: FormEvent) {
     e.preventDefault();
     setGateError(null);
+
+    const trimmedEmail = emailInput.trim().toLowerCase();
+    if (!EMAIL_PATTERN.test(trimmedEmail)) {
+      setGateError('Please enter a valid admin email address.');
+      return;
+    }
 
     const needsSetup = serverStatus && !serverStatus.envConfigured && !serverStatus.claimed;
     if (needsSetup) {
@@ -172,6 +196,9 @@ export function AdminPage() {
         setGateError('Passwords do not match.');
         return;
       }
+    } else if (!password) {
+      setGateError('Please enter your password.');
+      return;
     }
 
     setGateSubmitting(true);
@@ -180,14 +207,14 @@ export function AdminPage() {
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({ email: trimmedEmail, password }),
       });
-      const data = (await res.json()) as { token?: string; error?: string };
+      const data = (await res.json()) as { token?: string; email?: string; error?: string };
       if (!res.ok || !data.token) {
-        setGateError(data.error || 'Authentication failed.');
+        setGateError(data.error || 'Invalid admin email or password.');
         return;
       }
-      setAdminToken(data.token);
+      setAdminToken(data.token, data.email ?? trimmedEmail);
       setPassword('');
       setConfirmPassword('');
       if (needsSetup) {
@@ -309,7 +336,7 @@ export function AdminPage() {
         googleFormTitle: formTitle.trim() || DEFAULT_PORTAL_SETTINGS.googleFormTitle,
         googleFormDescription: formDescription.trim(),
       });
-      showNotice('Google Form saved. Users can now fill it out on the home page and Google Form tab.');
+      showNotice('Google Form saved and updated for all participants.');
     } catch {
       setDataError('Failed to save Google Form settings.');
     } finally {
@@ -443,96 +470,167 @@ export function AdminPage() {
 
   const embedPreviewUrl = toEmbeddableGoogleFormUrl(formUrl);
 
-  // Gate 1: Server-verified password login or one-time setup
+  // Loading state (standalone dark/light canvas)
   if (statusLoading) {
     return (
-      <div className="max-w-md mx-auto px-4 py-20">
-        <div className="h-64 rounded-2xl bg-slate-200/70 dark:bg-slate-800/70 animate-pulse" />
+      <div className="min-h-screen bg-slate-100 dark:bg-slate-950 flex items-center justify-center p-4">
+        <div className="w-full max-w-md h-80 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 animate-pulse" />
       </div>
     );
   }
 
+  // Standalone Login / First-Run Setup Page (email + password)
   if (!adminToken) {
     const needsSetup = serverStatus && !serverStatus.envConfigured && !serverStatus.claimed;
     return (
-      <div className="max-w-md mx-auto px-4 sm:px-6 py-16 animate-fade-up">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8">
-          <div className="h-11 w-11 rounded-xl bg-blue-50 dark:bg-blue-950/60 flex items-center justify-center mb-4">
-            <Lock className="h-5 w-5 text-blue-700 dark:text-blue-400" aria-hidden="true" />
-          </div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-white mb-1.5">
-            {needsSetup ? 'Set Admin Password' : 'Admin Panel'}
-          </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400 mb-6">
-            {needsSetup
-              ? 'First-run setup: create an admin password (8+ characters) to upload problem statements and configure the Google Form. Override anytime via ADMIN_PASSCODE in server secrets.'
-              : 'Enter the admin password to upload problem statements, configure the Google Form, and manage published challenges.'}
-          </p>
+      <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
+        {/* Minimal standalone top bar */}
+        <div className="px-4 sm:px-6 h-16 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+          <Link
+            to="/"
+            className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-blue-700 dark:hover:text-blue-400 transition-colors"
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            <span>Back to Public Site</span>
+          </Link>
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </button>
+        </div>
 
-          {gateError && (
-            <div role="alert" className="mb-4 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-800 dark:text-rose-200">
-              {gateError}
-            </div>
-          )}
-
-          <form onSubmit={(e) => void handleGateSubmit(e)} className="space-y-4">
-            <div>
-              <label htmlFor="admin-pw" className="block text-sm font-medium text-slate-800 dark:text-slate-200 mb-1.5">
-                {needsSetup ? 'New Admin Password' : 'Admin Password'}
-              </label>
-              <input
-                id="admin-pw"
-                type="password"
-                autoComplete={needsSetup ? 'new-password' : 'current-password'}
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+        <div className="flex-1 flex items-center justify-center px-4 py-12 animate-fade-up">
+          <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 shadow-sm">
+            <div className="flex items-center gap-3 mb-6">
+              <img
+                src="/assets/aistudio/WhatsApp_Image_2026-12-19_at_11.21.25_0ff0f3c0.jpeg"
+                alt="Hackocolypse logo"
+                referrerPolicy="no-referrer"
+                className="h-11 w-11 rounded-full object-cover bg-slate-950 shrink-0"
               />
+              <div>
+                <p className="text-lg font-bold text-slate-900 dark:text-white leading-tight">
+                  Admin Panel
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  PHCASC Hackocolypse Console
+                </p>
+              </div>
             </div>
 
-            {needsSetup && (
-              <div>
-                <label htmlFor="admin-pw-confirm" className="block text-sm font-medium text-slate-800 dark:text-slate-200 mb-1.5">
-                  Confirm Password
-                </label>
-                <input
-                  id="admin-pw-confirm"
-                  type="password"
-                  autoComplete="new-password"
-                  required
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white mb-1">
+              <Lock className="h-4 w-4 text-blue-700 dark:text-blue-400" aria-hidden="true" />
+              <h1>{needsSetup ? 'Create Admin Login' : 'Sign In'}</h1>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-400 mb-6 leading-relaxed">
+              {needsSetup
+                ? 'First-run setup: choose your admin email and password (8+ characters). Override anytime via ADMIN_EMAIL and ADMIN_PASSCODE in server secrets.'
+                : 'Enter your admin email and password to manage problem statements and the Google Form.'}
+            </p>
+
+            {gateError && (
+              <div
+                role="alert"
+                className="mb-4 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-800 dark:text-rose-200"
+              >
+                {gateError}
               </div>
             )}
 
-            <button
-              type="submit"
-              disabled={gateSubmitting}
-              className="w-full py-2.5 px-4 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold transition-colors cursor-pointer"
-            >
-              {gateSubmitting ? 'Verifying...' : needsSetup ? 'Claim & Enter Admin Panel' : 'Unlock Admin Panel'}
-            </button>
-          </form>
+            <form onSubmit={(e) => void handleGateSubmit(e)} className="space-y-4">
+              <div>
+                <label htmlFor="admin-email" className="block text-sm font-medium text-slate-800 dark:text-slate-200 mb-1.5">
+                  Admin Email
+                </label>
+                <input
+                  id="admin-email"
+                  type="email"
+                  autoComplete="email"
+                  required
+                  placeholder="admin@phcasc.edu"
+                  value={emailInput}
+                  onChange={(e) => setEmailInput(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="admin-pw" className="block text-sm font-medium text-slate-800 dark:text-slate-200 mb-1.5">
+                  {needsSetup ? 'New Password' : 'Password'}
+                </label>
+                <div className="relative">
+                  <input
+                    id="admin-pw"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete={needsSetup ? 'new-password' : 'current-password'}
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={needsSetup ? 'Minimum 8 characters' : 'Enter your password'}
+                    className="w-full pl-3.5 pr-11 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+
+              {needsSetup && (
+                <div>
+                  <label htmlFor="admin-pw-confirm" className="block text-sm font-medium text-slate-800 dark:text-slate-200 mb-1.5">
+                    Confirm Password
+                  </label>
+                  <input
+                    id="admin-pw-confirm"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    required
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Re-enter password"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={gateSubmitting}
+                className="w-full py-2.5 px-4 rounded-xl bg-blue-700 hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-60 text-white text-sm font-semibold transition-colors cursor-pointer"
+              >
+                {gateSubmitting ? 'Signing in...' : needsSetup ? 'Create Admin Account & Enter' : 'Sign In to Admin Panel'}
+              </button>
+            </form>
+          </div>
         </div>
       </div>
     );
   }
 
-  // Gate 2: Require verified Google admin account for Firestore RBAC
+  // Gate 2: Require verified Google admin account for Firestore write permissions
   if (!user || !isFirebaseAdmin) {
     return (
-      <div className="max-w-lg mx-auto px-4 sm:px-6 py-16 animate-fade-up">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center">
+      <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex items-center justify-center px-4 py-16">
+        <div className="max-w-lg w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center">
           <h1 className="text-xl font-bold text-slate-900 dark:text-white mb-2">
-            Verify Admin Account
+            Verify Database Admin Access
           </h1>
+          <p className="text-xs font-mono text-slate-500 dark:text-slate-400 mb-3">
+            Signed into panel as {adminEmail || 'admin'}
+          </p>
           <p className="text-sm text-slate-600 dark:text-slate-400 mb-6">
             {user
-              ? `Signed in as ${user.email}, which does not have admin permissions yet. Sign in with the authorized admin Google account.`
-              : 'Sign in with your authorized admin Google account to upload problem statements and manage the Google Form link.'}
+              ? `Your Google account (${user.email}) is not authorized to modify database records yet. Sign in with the authorized admin Google account to unlock uploads and editing.`
+              : 'Sign in once with your authorized admin Google account so the database allows you to upload problems and update the Google Form link.'}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3">
             <button
@@ -546,12 +644,12 @@ export function AdminPage() {
             <button
               type="button"
               onClick={() => {
-                setAdminToken(null);
+                handleSignOutAdmin();
                 if (user) void logout();
               }}
               className="px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
             >
-              Lock Panel
+              Sign Out
             </button>
           </div>
         </div>
@@ -559,588 +657,699 @@ export function AdminPage() {
     );
   }
 
+  const navItems: { id: AdminTab; label: string; icon: typeof LayoutDashboard; count?: number }[] = [
+    { id: 'manage', label: 'Manage Problems', icon: LayoutDashboard, count: counts.total },
+    { id: 'upload', label: 'Upload Problem', icon: Plus },
+    { id: 'form', label: 'Google Form', icon: FileSpreadsheet },
+  ];
+
+  const pageTitle =
+    activeTab === 'upload'
+      ? 'Upload Problem Statement'
+      : activeTab === 'form'
+        ? 'Google Form Settings'
+        : 'Manage Problems';
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 animate-fade-up">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-        <div>
-          <h1 className="text-3xl font-bold text-slate-900 dark:text-white">Admin Panel</h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            Upload problem statements, set the Google Form link, and manage published items.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            disabled={exporting || problems.length === 0}
-            onClick={() => void handleExportCsv()}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 text-sm font-medium cursor-pointer whitespace-nowrap"
-          >
-            <Download className="h-4 w-4" aria-hidden="true" />
-            <span>{exporting ? 'Exporting...' : 'Export CSV'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setAdminToken(null);
-              void fetch('/api/admin/logout', { method: 'POST' });
-            }}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-medium cursor-pointer whitespace-nowrap"
-          >
-            <LogOut className="h-4 w-4" aria-hidden="true" />
-            <span>Lock</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Primary Admin Navigation Tabs */}
-      <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800 mb-6" role="tablist" aria-label="Admin sections">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'manage'}
-          onClick={() => setActiveTab('manage')}
-          className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-            activeTab === 'manage'
-              ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
-              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          Manage Problems ({counts.total})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'upload'}
-          onClick={() => setActiveTab('upload')}
-          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-            activeTab === 'upload'
-              ? 'bg-white dark:bg-slate-950 text-blue-700 dark:text-blue-400 shadow-sm'
-              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          Upload Problem
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'form'}
-          onClick={() => setActiveTab('form')}
-          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-            activeTab === 'form'
-              ? 'bg-white dark:bg-slate-950 text-blue-700 dark:text-blue-400 shadow-sm'
-              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
-          Google Form
-        </button>
-      </div>
-
-      {feedback && (
-        <div role="status" className="mb-5 px-4 py-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-sm text-emerald-800 dark:text-emerald-200">
-          {feedback}
-        </div>
-      )}
-
-      {dataError && (
-        <div role="alert" className="mb-5 px-4 py-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-sm text-rose-800 dark:text-rose-200 flex items-center gap-2">
-          <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>{dataError}</span>
-        </div>
-      )}
-
-      {/* TAB 1: UPLOAD PROBLEM STATEMENT */}
-      {activeTab === 'upload' && (
-        <form
-          onSubmit={(e) => void handleUploadProblem(e)}
-          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-8 max-w-4xl space-y-5"
-        >
-          <div>
-            <h2 className="text-xl font-bold text-slate-900 dark:text-white">
-              Upload Problem Statement
-            </h2>
-            <p className="text-sm text-slate-600 dark:text-slate-400 mt-0.5">
-              Items published as <strong>Approved</strong> appear immediately on the public Problems page.
-            </p>
+    <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800">
+        <div className="h-16 px-5 flex items-center gap-2.5 border-b border-slate-200 dark:border-slate-800">
+          <img
+            src="/assets/aistudio/WhatsApp_Image_2026-12-19_at_11.21.25_0ff0f3c0.jpeg"
+            alt="Hackocolypse logo"
+            referrerPolicy="no-referrer"
+            className="h-8 w-8 rounded-full object-cover bg-slate-950 shrink-0"
+          />
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-slate-900 dark:text-white truncate">Hackocolypse</p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">Admin Console</p>
           </div>
+        </div>
 
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label htmlFor="up-title" className="text-sm font-semibold text-slate-900 dark:text-white">
-                Title <span className="text-rose-600">*</span>
-              </label>
-              <span className="text-xs font-mono tabular-nums text-slate-500">
-                {upTitle.length}/{MAX_TITLE_LENGTH}
-              </span>
-            </div>
-            <input
-              id="up-title"
-              type="text"
-              required
-              maxLength={MAX_TITLE_LENGTH}
-              value={upTitle}
-              onChange={(e) => setUpTitle(e.target.value)}
-              placeholder="e.g., Smart attendance tracking with privacy-first verification"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-            />
-          </div>
-
-          <div className="grid sm:grid-cols-3 gap-4">
-            <div>
-              <label htmlFor="up-cat" className="block text-sm font-semibold text-slate-900 dark:text-white mb-1.5">
-                Category
-              </label>
-              <select
-                id="up-cat"
-                value={upCategory}
-                onChange={(e) => setUpCategory(e.target.value as ProblemCategory)}
-                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+        <nav className="flex-1 p-3 space-y-1" aria-label="Admin navigation">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-400'
+                    : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
               >
-                {CATEGORIES.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="up-diff" className="block text-sm font-semibold text-slate-900 dark:text-white mb-1.5">
-                Difficulty
-              </label>
-              <select
-                id="up-diff"
-                value={upDifficulty}
-                onChange={(e) => setUpDifficulty(e.target.value as ProblemDifficulty)}
-                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-              >
-                {DIFFICULTIES.map((d) => (
-                  <option key={d} value={d}>{d}</option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="up-status" className="block text-sm font-semibold text-slate-900 dark:text-white mb-1.5">
-                Status
-              </label>
-              <select
-                id="up-status"
-                value={upStatus}
-                onChange={(e) => setUpStatus(e.target.value as ProblemStatus)}
-                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-              >
-                {STATUSES.map((s) => (
-                  <option key={s} value={s}>{s}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label htmlFor="up-desc" className="block text-sm font-semibold text-slate-900 dark:text-white mb-1.5">
-              Problem Description <span className="text-rose-600">*</span>
-            </label>
-            <textarea
-              id="up-desc"
-              rows={6}
-              required
-              maxLength={MAX_DESCRIPTION_LENGTH}
-              value={upDescription}
-              onChange={(e) => setUpDescription(e.target.value)}
-              placeholder="Write the full problem statement clearly for participants..."
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-            />
-          </div>
-
-          <div className="grid sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="up-users" className="block text-sm font-semibold text-slate-900 dark:text-white mb-1.5">
-                Target Users (optional)
-              </label>
-              <textarea
-                id="up-users"
-                rows={2}
-                maxLength={MAX_TARGET_USERS_LENGTH}
-                value={upTargetUsers}
-                onChange={(e) => setUpTargetUsers(e.target.value)}
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-            </div>
-            <div>
-              <label htmlFor="up-outcome" className="block text-sm font-semibold text-slate-900 dark:text-white mb-1.5">
-                Expected Outcome (optional)
-              </label>
-              <textarea
-                id="up-outcome"
-                rows={2}
-                maxLength={MAX_OUTCOME_LENGTH}
-                value={upOutcome}
-                onChange={(e) => setUpOutcome(e.target.value)}
-                className="w-full px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-            </div>
-          </div>
-
-          <div className="grid sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="up-org" className="block text-sm font-semibold text-slate-900 dark:text-white mb-1.5">
-                Organization / Track Lead
-              </label>
-              <input
-                id="up-org"
-                type="text"
-                value={upOrg}
-                onChange={(e) => setUpOrg(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-            </div>
-            <div>
-              <label htmlFor="up-tags" className="block text-sm font-semibold text-slate-900 dark:text-white mb-1.5">
-                Tags (comma-separated)
-              </label>
-              <input
-                id="up-tags"
-                type="text"
-                value={upTags}
-                onChange={(e) => setUpTags(e.target.value)}
-                placeholder="ai, mobile, web"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-            </div>
-          </div>
-
-          <div>
-            <span className="block text-sm font-semibold text-slate-900 dark:text-white mb-1.5">
-              Optional File Attachment (PDF, DOCX, or image, max 10 MB)
-            </span>
-            <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-950/60">
-              {upFile ? (
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <FileText className="h-5 w-5 text-blue-700 dark:text-blue-400 shrink-0" />
-                  <span className="text-sm font-medium text-slate-900 dark:text-white truncate">{upFile.name}</span>
-                  <span className="text-xs font-mono text-slate-500">{formatFileSize(upFile.size)}</span>
-                </div>
-              ) : (
-                <div className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-400">
-                  <Upload className="h-4 w-4 text-blue-700 dark:text-blue-400" />
-                  <span>Attach a PDF brief, image, or DOCX file (optional).</span>
-                </div>
-              )}
-              <div className="flex items-center gap-2 shrink-0">
-                {upFile && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUpFile(null);
-                      if (fileInputRef.current) fileInputRef.current.value = '';
-                    }}
-                    className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 cursor-pointer"
-                  >
-                    Remove
-                  </button>
+                <span className="inline-flex items-center gap-2.5">
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{item.label}</span>
+                </span>
+                {typeof item.count === 'number' && (
+                  <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                    {item.count}
+                  </span>
                 )}
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                >
-                  Choose File
-                </button>
-              </div>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".pdf,.docx,.png,.jpg,.jpeg,.webp,.gif"
-                onChange={onUploadFileChange}
-                className="hidden"
-              />
-            </div>
-            {upFileError && <p className="mt-1.5 text-xs text-rose-600">{upFileError}</p>}
-          </div>
+              </button>
+            );
+          })}
 
-          <div className="pt-3 flex items-center justify-end gap-3">
+          <div className="pt-4 mt-4 border-t border-slate-200 dark:border-slate-800 space-y-1">
             <button
               type="button"
-              onClick={() => setActiveTab('manage')}
-              className="px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+              disabled={exporting || problems.length === 0}
+              onClick={() => void handleExportCsv()}
+              className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
             >
-              Cancel
+              <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{exporting ? 'Exporting...' : 'Export CSV'}</span>
+            </button>
+
+            <Link
+              to="/"
+              className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <ExternalLink className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>View Public Site</span>
+            </Link>
+          </div>
+        </nav>
+
+        <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+          <div className="text-xs">
+            <p className="text-slate-500 dark:text-slate-400">Signed in as</p>
+            <p className="font-medium text-slate-900 dark:text-white truncate">
+              {adminEmail || user.email}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+            >
+              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
             <button
-              type="submit"
-              disabled={uploading}
-              className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer"
+              type="button"
+              onClick={handleSignOutAdmin}
+              className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
             >
-              <Upload className="h-4 w-4" aria-hidden="true" />
-              <span>{uploading ? 'Publishing...' : 'Publish Problem Statement'}</span>
+              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Sign Out</span>
             </button>
           </div>
-        </form>
-      )}
+        </div>
+      </aside>
 
-      {/* TAB 2: GOOGLE FORM SETTINGS */}
-      {activeTab === 'form' && (
-        <div className="space-y-6">
-          <form
-            onSubmit={(e) => void handleSaveGoogleForm(e)}
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-8 max-w-4xl space-y-4"
-          >
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h2 className="text-xl font-bold text-slate-900 dark:text-white">
-                  Google Form Settings
-                </h2>
-                <p className="text-sm text-slate-600 dark:text-slate-400 mt-0.5">
-                  Paste your Google Form URL to embed it on the Problems page and the Google Form tab.
-                </p>
-              </div>
-              {formUrl && isValidGoogleFormUrl(formUrl) && (
-                <a
-                  href={formUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-700 dark:text-blue-400 hover:underline whitespace-nowrap"
-                >
-                  <ExternalLink className="h-4 w-4" aria-hidden="true" />
-                  Test link
-                </a>
-              )}
-            </div>
-
-            <div>
-              <label htmlFor="admin-gf-url" className="block text-sm font-semibold text-slate-900 dark:text-white mb-1.5">
-                Google Form URL
-              </label>
-              <input
-                id="admin-gf-url"
-                type="url"
-                value={formUrl}
-                onChange={(e) => setFormUrl(e.target.value)}
-                placeholder="https://docs.google.com/forms/d/e/.../viewform"
-                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-            </div>
-
-            <div className="grid sm:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="admin-gf-title" className="block text-sm font-semibold text-slate-900 dark:text-white mb-1.5">
-                  Heading
-                </label>
-                <input
-                  id="admin-gf-title"
-                  type="text"
-                  maxLength={120}
-                  value={formTitle}
-                  onChange={(e) => setFormTitle(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </div>
-              <div>
-                <label htmlFor="admin-gf-desc" className="block text-sm font-semibold text-slate-900 dark:text-white mb-1.5">
-                  Short Description
-                </label>
-                <input
-                  id="admin-gf-desc"
-                  type="text"
-                  maxLength={500}
-                  value={formDescription}
-                  onChange={(e) => setFormDescription(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </div>
-            </div>
-
-            <div className="pt-2 flex justify-end">
+      {/* Mobile Sidebar Drawer */}
+      {sidebarOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div className="fixed inset-0 bg-slate-950/50" onClick={() => setSidebarOpen(false)} />
+          <aside className="relative w-72 max-w-[85vw] bg-white dark:bg-slate-900 h-full flex flex-col border-r border-slate-200 dark:border-slate-800">
+            <div className="h-16 px-4 flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
+              <span className="text-sm font-bold text-slate-900 dark:text-white">Admin Console</span>
               <button
-                type="submit"
-                disabled={savingForm}
-                className="px-6 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer"
+                type="button"
+                onClick={() => setSidebarOpen(false)}
+                aria-label="Close menu"
+                className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
-                {savingForm ? 'Saving...' : 'Save Google Form'}
+                <X className="h-5 w-5" />
               </button>
             </div>
-          </form>
-
-          {embedPreviewUrl && (
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 max-w-4xl">
-              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-3">
-                Live Embed Preview
-              </p>
-              <iframe
-                src={embedPreviewUrl}
-                title="Google Form Preview"
-                className="w-full h-[540px] rounded-xl bg-white border border-slate-200 dark:border-slate-800"
-              />
+            <nav className="flex-1 p-3 space-y-1">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setSidebarOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium cursor-pointer ${
+                      active
+                        ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-400'
+                        : 'text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" aria-hidden="true" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+              <Link
+                to="/"
+                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-700 dark:text-slate-300"
+              >
+                <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                <span>View Public Site</span>
+              </Link>
+            </nav>
+            <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2">
+              <p className="text-xs text-slate-500 truncate">{adminEmail || user.email}</p>
+              <button
+                type="button"
+                onClick={handleSignOutAdmin}
+                className="w-full py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                Sign Out
+              </button>
             </div>
-          )}
+          </aside>
         </div>
       )}
 
-      {/* TAB 3: MANAGE PROBLEMS */}
-      {activeTab === 'manage' && (
-        <>
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 mb-6">
-            {([
-              ['Total', counts.total],
-              ['Approved', counts.Approved],
-              ['Pending', counts.Pending],
-              ['Solved', counts.Solved],
-              ['Rejected', counts.Rejected],
-            ] as const).map(([label, val]) => (
-              <div
-                key={label}
-                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4"
-              >
-                <p className="text-xs text-slate-500 dark:text-slate-400">{label}</p>
-                <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
-                  {val}
-                </p>
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col min-w-0">
+        <header className="h-16 px-4 sm:px-8 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 sticky top-0 z-30">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Open admin menu"
+              className="lg:hidden h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer shrink-0"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            <h1 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white truncate">
+              {pageTitle}
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveTab('upload')}
+              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              Upload Problem
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 p-4 sm:p-8 max-w-6xl w-full mx-auto">
+          {feedback && (
+            <div role="status" className="mb-5 px-4 py-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-sm text-emerald-800 dark:text-emerald-200">
+              {feedback}
+            </div>
+          )}
+
+          {dataError && (
+            <div role="alert" className="mb-5 px-4 py-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-sm text-rose-800 dark:text-rose-200 flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{dataError}</span>
+            </div>
+          )}
+
+          {/* TAB: UPLOAD PROBLEM STATEMENT */}
+          {activeTab === 'upload' && (
+            <form
+              onSubmit={(e) => void handleUploadProblem(e)}
+              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-8 max-w-4xl space-y-5"
+            >
+              <p className="text-sm text-slate-600 dark:text-slate-400">
+                Items published with status <strong>Approved</strong> appear immediately on the public site.
+              </p>
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label htmlFor="up-title" className="text-sm font-semibold text-slate-900 dark:text-white">
+                    Title <span className="text-rose-600">*</span>
+                  </label>
+                  <span className="text-xs font-mono tabular-nums text-slate-500">
+                    {upTitle.length}/{MAX_TITLE_LENGTH}
+                  </span>
+                </div>
+                <input
+                  id="up-title"
+                  type="text"
+                  required
+                  maxLength={MAX_TITLE_LENGTH}
+                  value={upTitle}
+                  onChange={(e) => setUpTitle(e.target.value)}
+                  placeholder="e.g., Smart attendance tracking with privacy-first verification"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
               </div>
-            ))}
-          </div>
 
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 mb-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
-              {(['All', ...STATUSES] as const).map((status) => (
+              <div className="grid sm:grid-cols-3 gap-4">
+                <div>
+                  <label htmlFor="up-cat" className="block text-sm font-semibold text-slate-900 dark:text-white mb-1.5">
+                    Category
+                  </label>
+                  <select
+                    id="up-cat"
+                    value={upCategory}
+                    onChange={(e) => setUpCategory(e.target.value as ProblemCategory)}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  >
+                    {CATEGORIES.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="up-diff" className="block text-sm font-semibold text-slate-900 dark:text-white mb-1.5">
+                    Difficulty
+                  </label>
+                  <select
+                    id="up-diff"
+                    value={upDifficulty}
+                    onChange={(e) => setUpDifficulty(e.target.value as ProblemDifficulty)}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  >
+                    {DIFFICULTIES.map((d) => (
+                      <option key={d} value={d}>{d}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="up-status" className="block text-sm font-semibold text-slate-900 dark:text-white mb-1.5">
+                    Status
+                  </label>
+                  <select
+                    id="up-status"
+                    value={upStatus}
+                    onChange={(e) => setUpStatus(e.target.value as ProblemStatus)}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  >
+                    {STATUSES.map((s) => (
+                      <option key={s} value={s}>{s}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="up-desc" className="block text-sm font-semibold text-slate-900 dark:text-white mb-1.5">
+                  Problem Description <span className="text-rose-600">*</span>
+                </label>
+                <textarea
+                  id="up-desc"
+                  rows={6}
+                  required
+                  maxLength={MAX_DESCRIPTION_LENGTH}
+                  value={upDescription}
+                  onChange={(e) => setUpDescription(e.target.value)}
+                  placeholder="Write the full problem statement clearly for participants..."
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="up-users" className="block text-sm font-semibold text-slate-900 dark:text-white mb-1.5">
+                    Target Users (optional)
+                  </label>
+                  <textarea
+                    id="up-users"
+                    rows={2}
+                    maxLength={MAX_TARGET_USERS_LENGTH}
+                    value={upTargetUsers}
+                    onChange={(e) => setUpTargetUsers(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="up-outcome" className="block text-sm font-semibold text-slate-900 dark:text-white mb-1.5">
+                    Expected Outcome (optional)
+                  </label>
+                  <textarea
+                    id="up-outcome"
+                    rows={2}
+                    maxLength={MAX_OUTCOME_LENGTH}
+                    value={upOutcome}
+                    onChange={(e) => setUpOutcome(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="up-org" className="block text-sm font-semibold text-slate-900 dark:text-white mb-1.5">
+                    Organization / Track Lead
+                  </label>
+                  <input
+                    id="up-org"
+                    type="text"
+                    value={upOrg}
+                    onChange={(e) => setUpOrg(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="up-tags" className="block text-sm font-semibold text-slate-900 dark:text-white mb-1.5">
+                    Tags (comma-separated)
+                  </label>
+                  <input
+                    id="up-tags"
+                    type="text"
+                    value={upTags}
+                    onChange={(e) => setUpTags(e.target.value)}
+                    placeholder="ai, mobile, web"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <span className="block text-sm font-semibold text-slate-900 dark:text-white mb-1.5">
+                  Optional File Attachment (PDF, DOCX, or image, max 10 MB)
+                </span>
+                <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-950/60">
+                  {upFile ? (
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <FileText className="h-5 w-5 text-blue-700 dark:text-blue-400 shrink-0" />
+                      <span className="text-sm font-medium text-slate-900 dark:text-white truncate">{upFile.name}</span>
+                      <span className="text-xs font-mono text-slate-500">{formatFileSize(upFile.size)}</span>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-400">
+                      <Upload className="h-4 w-4 text-blue-700 dark:text-blue-400" />
+                      <span>Attach a PDF brief, image, or DOCX file (optional).</span>
+                    </div>
+                  )}
+                  <div className="flex items-center gap-2 shrink-0">
+                    {upFile && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUpFile(null);
+                          if (fileInputRef.current) fileInputRef.current.value = '';
+                        }}
+                        className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      Choose File
+                    </button>
+                  </div>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".pdf,.docx,.png,.jpg,.jpeg,.webp,.gif"
+                    onChange={onUploadFileChange}
+                    className="hidden"
+                  />
+                </div>
+                {upFileError && <p className="mt-1.5 text-xs text-rose-600">{upFileError}</p>}
+              </div>
+
+              <div className="pt-3 flex items-center justify-end gap-3">
                 <button
-                  key={status}
                   type="button"
-                  onClick={() => setFilterStatus(status)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                    filterStatus === status
-                      ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                  }`}
+                  onClick={() => setActiveTab('manage')}
+                  className="px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
                 >
-                  {status}
+                  Cancel
                 </button>
-              ))}
-            </div>
+                <button
+                  type="submit"
+                  disabled={uploading}
+                  className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer"
+                >
+                  <Upload className="h-4 w-4" aria-hidden="true" />
+                  <span>{uploading ? 'Publishing...' : 'Publish Problem Statement'}</span>
+                </button>
+              </div>
+            </form>
+          )}
 
-            <div className="relative md:w-72">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" aria-hidden="true" />
-              <input
-                type="search"
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-                placeholder="Search problems..."
-                className="w-full pl-9 pr-3 py-2 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-            </div>
-          </div>
+          {/* TAB: GOOGLE FORM SETTINGS */}
+          {activeTab === 'form' && (
+            <div className="space-y-6">
+              <form
+                onSubmit={(e) => void handleSaveGoogleForm(e)}
+                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-8 max-w-4xl space-y-4"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <p className="text-sm text-slate-600 dark:text-slate-400">
+                    Paste your Google Form URL to embed it on the public Problems page and Google Form tab.
+                  </p>
+                  {formUrl && isValidGoogleFormUrl(formUrl) && (
+                    <a
+                      href={formUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-700 dark:text-blue-400 hover:underline whitespace-nowrap"
+                    >
+                      <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                      Test link
+                    </a>
+                  )}
+                </div>
 
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
-            {loadingData ? (
-              <div className="p-8 space-y-3">
-                {[1, 2, 3, 4].map((i) => (
-                  <div key={i} className="h-12 rounded-lg bg-slate-100 dark:bg-slate-800 animate-pulse" />
+                <div>
+                  <label htmlFor="admin-gf-url" className="block text-sm font-semibold text-slate-900 dark:text-white mb-1.5">
+                    Google Form URL
+                  </label>
+                  <input
+                    id="admin-gf-url"
+                    type="url"
+                    value={formUrl}
+                    onChange={(e) => setFormUrl(e.target.value)}
+                    placeholder="https://docs.google.com/forms/d/e/.../viewform"
+                    className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div>
+                    <label htmlFor="admin-gf-title" className="block text-sm font-semibold text-slate-900 dark:text-white mb-1.5">
+                      Heading
+                    </label>
+                    <input
+                      id="admin-gf-title"
+                      type="text"
+                      maxLength={120}
+                      value={formTitle}
+                      onChange={(e) => setFormTitle(e.target.value)}
+                      className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="admin-gf-desc" className="block text-sm font-semibold text-slate-900 dark:text-white mb-1.5">
+                      Short Description
+                    </label>
+                    <input
+                      id="admin-gf-desc"
+                      type="text"
+                      maxLength={500}
+                      value={formDescription}
+                      onChange={(e) => setFormDescription(e.target.value)}
+                      className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-2 flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={savingForm}
+                    className="px-6 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-semibold cursor-pointer"
+                  >
+                    {savingForm ? 'Saving...' : 'Save Google Form'}
+                  </button>
+                </div>
+              </form>
+
+              {embedPreviewUrl && (
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 max-w-4xl">
+                  <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-3">
+                    Live Embed Preview
+                  </p>
+                  <iframe
+                    src={embedPreviewUrl}
+                    title="Google Form Preview"
+                    className="w-full h-[540px] rounded-xl bg-white border border-slate-200 dark:border-slate-800"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB: MANAGE PROBLEMS */}
+          {activeTab === 'manage' && (
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 mb-6">
+                {([
+                  ['Total', counts.total],
+                  ['Approved', counts.Approved],
+                  ['Pending', counts.Pending],
+                  ['Solved', counts.Solved],
+                  ['Rejected', counts.Rejected],
+                ] as const).map(([label, val]) => (
+                  <div
+                    key={label}
+                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4"
+                  >
+                    <p className="text-xs text-slate-500 dark:text-slate-400">{label}</p>
+                    <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
+                      {val}
+                    </p>
+                  </div>
                 ))}
               </div>
-            ) : filtered.length === 0 ? (
-              <div className="p-12 text-center">
-                <p className="text-sm text-slate-600 dark:text-slate-400 mb-4">
-                  No problem statements found.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('upload')}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold cursor-pointer"
-                >
-                  <Plus className="h-4 w-4" aria-hidden="true" />
-                  Upload First Problem
-                </button>
+
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 mb-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
+                  {(['All', ...STATUSES] as const).map((status) => (
+                    <button
+                      key={status}
+                      type="button"
+                      onClick={() => setFilterStatus(status)}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                        filterStatus === status
+                          ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
+                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      {status}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="relative md:w-72">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" aria-hidden="true" />
+                  <input
+                    type="search"
+                    value={searchText}
+                    onChange={(e) => setSearchText(e.target.value)}
+                    placeholder="Search problems..."
+                    className="w-full pl-9 pr-3 py-2 text-sm rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
               </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                    <tr>
-                      <th className="py-3 px-4">ID &amp; Title</th>
-                      <th className="py-3 px-4">Track</th>
-                      <th className="py-3 px-4">Status</th>
-                      <th className="py-3 px-4 text-right">Votes</th>
-                      <th className="py-3 px-4 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {filtered.map((p) => (
-                      <tr key={p.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors">
-                        <td className="py-3.5 px-4 max-w-md">
-                          <Link
-                            to={`/problems/${encodeURIComponent(p.id)}`}
-                            className="font-semibold text-slate-900 dark:text-white hover:text-blue-700 dark:hover:text-blue-400 line-clamp-1"
-                          >
-                            {p.title}
-                          </Link>
-                          <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                            {p.id} · {formatShortDate(p.createdAt)}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-4 whitespace-nowrap text-xs">
-                          <span className="text-slate-800 dark:text-slate-200 font-medium">{p.category}</span>
-                          <span className="mx-1 text-slate-400">·</span>
-                          <span className={difficultyTextClass(p.difficulty)}>{p.difficulty}</span>
-                        </td>
-                        <td className="py-3.5 px-4 whitespace-nowrap">
-                          <StatusLabel status={p.status} />
-                        </td>
-                        <td className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                          {p.upvoteCount}
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <div className="flex items-center justify-end gap-1">
-                            {p.status !== 'Approved' && (
-                              <button
-                                type="button"
-                                onClick={() => void handleQuickStatus(p, 'Approved')}
-                                title="Approve"
-                                aria-label={`Approve ${p.id}`}
-                                className="p-2 rounded-lg text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/60 cursor-pointer"
-                              >
-                                <CheckCircle2 className="h-4 w-4" />
-                              </button>
-                            )}
-                            {p.status !== 'Rejected' && (
-                              <button
-                                type="button"
-                                onClick={() => void handleQuickStatus(p, 'Rejected')}
-                                title="Hide / Reject"
-                                aria-label={`Reject ${p.id}`}
-                                className="p-2 rounded-lg text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/60 cursor-pointer"
-                              >
-                                <XCircle className="h-4 w-4" />
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(p)}
-                              title="Edit"
-                              aria-label={`Edit ${p.id}`}
-                              className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                            >
-                              <Pencil className="h-4 w-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDeletingTarget(p)}
-                              title="Delete"
-                              aria-label={`Delete ${p.id}`}
-                              className="p-2 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 cursor-pointer"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
+
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+                {loadingData ? (
+                  <div className="p-8 space-y-3">
+                    {[1, 2, 3, 4].map((i) => (
+                      <div key={i} className="h-12 rounded-lg bg-slate-100 dark:bg-slate-800 animate-pulse" />
                     ))}
-                  </tbody>
-                </table>
+                  </div>
+                ) : filtered.length === 0 ? (
+                  <div className="p-12 text-center">
+                    <p className="text-sm text-slate-600 dark:text-slate-400 mb-4">
+                      No problem statements found.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('upload')}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold cursor-pointer"
+                    >
+                      <Plus className="h-4 w-4" aria-hidden="true" />
+                      Upload First Problem
+                    </button>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                        <tr>
+                          <th className="py-3 px-4">ID &amp; Title</th>
+                          <th className="py-3 px-4">Track</th>
+                          <th className="py-3 px-4">Status</th>
+                          <th className="py-3 px-4 text-right">Votes</th>
+                          <th className="py-3 px-4 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {filtered.map((p) => (
+                          <tr key={p.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors">
+                            <td className="py-3.5 px-4 max-w-md">
+                              <Link
+                                to={`/problems/${encodeURIComponent(p.id)}`}
+                                className="font-semibold text-slate-900 dark:text-white hover:text-blue-700 dark:hover:text-blue-400 line-clamp-1"
+                              >
+                                {p.title}
+                              </Link>
+                              <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                                {p.id} · {formatShortDate(p.createdAt)}
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-4 whitespace-nowrap text-xs">
+                              <span className="text-slate-800 dark:text-slate-200 font-medium">{p.category}</span>
+                              <span className="mx-1 text-slate-400">·</span>
+                              <span className={difficultyTextClass(p.difficulty)}>{p.difficulty}</span>
+                            </td>
+                            <td className="py-3.5 px-4 whitespace-nowrap">
+                              <StatusLabel status={p.status} />
+                            </td>
+                            <td className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                              {p.upvoteCount}
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <div className="flex items-center justify-end gap-1">
+                                {p.status !== 'Approved' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleQuickStatus(p, 'Approved')}
+                                    title="Approve"
+                                    aria-label={`Approve ${p.id}`}
+                                    className="p-2 rounded-lg text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/60 cursor-pointer"
+                                  >
+                                    <CheckCircle2 className="h-4 w-4" />
+                                  </button>
+                                )}
+                                {p.status !== 'Rejected' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleQuickStatus(p, 'Rejected')}
+                                    title="Hide / Reject"
+                                    aria-label={`Reject ${p.id}`}
+                                    className="p-2 rounded-lg text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/60 cursor-pointer"
+                                  >
+                                    <XCircle className="h-4 w-4" />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => openEditModal(p)}
+                                  title="Edit"
+                                  aria-label={`Edit ${p.id}`}
+                                  className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                                >
+                                  <Pencil className="h-4 w-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDeletingTarget(p)}
+                                  title="Delete"
+                                  aria-label={`Delete ${p.id}`}
+                                  className="p-2 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/60 cursor-pointer"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-        </>
-      )}
+            </>
+          )}
+        </main>
+      </div>
 
       {/* Edit Modal */}
       {editing && (

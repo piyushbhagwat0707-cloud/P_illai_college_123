@@ -15,7 +15,8 @@ interface AuthContextValue {
   authReady: boolean;
   isFirebaseAdmin: boolean;
   adminToken: string | null;
-  setAdminToken: (token: string | null) => void;
+  adminEmail: string | null;
+  setAdminToken: (token: string | null, email?: string | null) => void;
   signInWithGoogle: () => Promise<User | null>;
   logout: () => Promise<void>;
   authError: string | null;
@@ -29,8 +30,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [authReady, setAuthReady] = useState(false);
   const [isFirebaseAdmin, setIsFirebaseAdmin] = useState(false);
   // Kept strictly in React memory (never localStorage) for security
-  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [adminToken, setAdminTokenState] = useState<string | null>(null);
+  const [adminEmail, setAdminEmail] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+
+  const setAdminToken = useCallback((token: string | null, email?: string | null) => {
+    setAdminTokenState(token);
+    if (!token) {
+      setAdminEmail(null);
+    } else if (email !== undefined) {
+      setAdminEmail(email);
+    }
+  }, []);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
@@ -74,7 +85,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(async (): Promise<void> => {
     setAdminToken(null);
     await signOut(auth);
-  }, []);
+  }, [setAdminToken]);
 
   const clearAuthError = useCallback(() => setAuthError(null), []);
 
@@ -85,6 +96,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         authReady,
         isFirebaseAdmin,
         adminToken,
+        adminEmail,
         setAdminToken,
         signInWithGoogle,
         logout,

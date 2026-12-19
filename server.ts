@@ -18,9 +18,12 @@ const isProduction = process.env.NODE_ENV === 'production';
 const TOKEN_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 
-// First-run claimed admin password hash (used ONLY when process.env.ADMIN_PASSCODE is unset)
+// First-run claimed admin credentials (used ONLY when process.env.ADMIN_PASSCODE is unset)
+let claimedEmail: string | null = null;
 let claimedPasswordHash: string | null = null;
 let claimedPasswordSalt: string | null = null;
+
+const EMAIL_REGEX = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 function hashPassword(password: string, saltHex: string): string {
   return crypto.scryptSync(password, saltHex, 64).toString('hex');
@@ -33,9 +36,9 @@ function safeEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-function createAdminToken(): string {
+function createAdminToken(email: string): string {
   const payload = Buffer.from(
-    JSON.stringify({ role: 'admin', exp: Date.now() + TOKEN_TTL_MS }),
+    JSON.stringify({ role: 'admin', email, exp: Date.now() + TOKEN_TTL_MS }),
     'utf8'
   ).toString('base64url');
   const signature = crypto
@@ -45,34 +48,38 @@ function createAdminToken(): string {
   return `${payload}.${signature}`;
 }
 
-function verifyAdminToken(token: string | undefined): boolean {
-  if (!token || typeof token !== 'string') return false;
+function verifyAdminToken(token: string | undefined): { valid: boolean; email?: string } {
+  if (!token || typeof token !== 'string') return { valid: false };
   const parts = token.split('.');
-  if (parts.length !== 2) return false;
+  if (parts.length !== 2) return { valid: false };
   const [payload, signature] = parts;
   const expectedSig = crypto
     .createHmac('sha256', TOKEN_SECRET)
     .update(payload)
     .digest('base64url');
-  if (!safeEqual(signature, expectedSig)) return false;
+  if (!safeEqual(signature, expectedSig)) return { valid: false };
   try {
     const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
       role?: string;
+      email?: string;
       exp?: number;
     };
-    return parsed.role === 'admin' && typeof parsed.exp === 'number' && parsed.exp > Date.now();
+    const valid = parsed.role === 'admin' && typeof parsed.exp === 'number' && parsed.exp > Date.now();
+    return valid ? { valid: true, email: parsed.email } : { valid: false };
   } catch {
-    return false;
+    return { valid: false };
   }
 }
 
 function requireAdminToken(req: Request, res: Response, next: NextFunction): void {
   const authHeader = req.headers.authorization;
   const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
-  if (!verifyAdminToken(token)) {
+  const result = verifyAdminToken(token);
+  if (!result.valid) {
     res.status(401).json({ error: 'Unauthorized admin session.' });
     return;
   }
+  res.locals.adminEmail = result.email;
   next();
 }
 
@@ -109,40 +116,48 @@ async function startServer(): Promise<void> {
     res.json({ ok: true });
   });
 
-  // Check whether admin passcode is configured via env or claimed on first run
+  // Check whether admin credentials are configured via env or claimed on first run
   app.get('/api/admin/status', (_req, res) => {
     const envConfigured = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0);
     res.json({
       envConfigured,
-      claimed: claimedPasswordHash !== null,
+      claimed: claimedPasswordHash !== null && claimedEmail !== null,
+      emailRequired: true,
       emailConfigured: Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM),
     });
   });
 
-  // One-time atomic first-run admin password setup (disabled whenever ADMIN_PASSCODE is set)
+  // One-time atomic first-run admin email & password setup (disabled whenever ADMIN_PASSCODE is set)
   app.post('/api/admin/setup', (req, res) => {
     const envPasscode = process.env.ADMIN_PASSCODE?.trim();
     if (envPasscode) {
-      res.status(409).json({ error: 'Admin passcode is already managed by server environment.' });
+      res.status(409).json({ error: 'Admin credentials are already managed by server environment.' });
       return;
     }
     if (claimedPasswordHash !== null) {
-      res.status(409).json({ error: 'Admin password has already been claimed. Please sign in.' });
+      res.status(409).json({ error: 'Admin account has already been claimed. Please sign in.' });
       return;
     }
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
+
+    if (!EMAIL_REGEX.test(email) || email.length > 200) {
+      res.status(400).json({ error: 'Please enter a valid admin email address.' });
+      return;
+    }
     if (password.length < 8 || password.length > 128) {
       res.status(400).json({ error: 'Choose a password between 8 and 128 characters.' });
       return;
     }
     const salt = crypto.randomBytes(16).toString('hex');
+    claimedEmail = email;
     claimedPasswordSalt = salt;
     claimedPasswordHash = hashPassword(password, salt);
-    const token = createAdminToken();
-    res.status(201).json({ token });
+    const token = createAdminToken(email);
+    res.status(201).json({ token, email });
   });
 
-  // Admin password verification
+  // Admin email & password verification
   app.post('/api/admin/login', (req, res) => {
     const ip = req.ip || 'unknown';
     if (!checkRateLimit(`admin:${ip}`, 15, 60_000)) {
@@ -150,37 +165,47 @@ async function startServer(): Promise<void> {
       return;
     }
 
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    if (!password) {
-      res.status(400).json({ error: 'Password is required.' });
+    if (!email || !password) {
+      res.status(400).json({ error: 'Email and password are required.' });
+      return;
+    }
+    if (!EMAIL_REGEX.test(email)) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
       return;
     }
 
     const envPasscode = process.env.ADMIN_PASSCODE?.trim();
+    const envEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
     if (envPasscode) {
-      if (!safeEqual(password, envPasscode)) {
-        res.status(401).json({ error: 'Invalid admin password.' });
+      const emailOk = envEmail ? safeEqual(email, envEmail) : true;
+      const passwordOk = safeEqual(password, envPasscode);
+      if (!emailOk || !passwordOk) {
+        res.status(401).json({ error: 'Invalid admin email or password.' });
         return;
       }
-      res.json({ token: createAdminToken() });
+      res.json({ token: createAdminToken(email), email });
       return;
     }
 
-    if (!claimedPasswordHash || !claimedPasswordSalt) {
-      res.status(403).json({ error: 'Admin password is not configured yet. Complete initial setup first.' });
+    if (!claimedEmail || !claimedPasswordHash || !claimedPasswordSalt) {
+      res.status(403).json({ error: 'Admin account is not set up yet. Complete initial setup first.' });
       return;
     }
 
     const candidateHash = hashPassword(password, claimedPasswordSalt);
-    if (!safeEqual(candidateHash, claimedPasswordHash)) {
-      res.status(401).json({ error: 'Invalid admin password.' });
+    const emailOk = safeEqual(email, claimedEmail);
+    const passwordOk = safeEqual(candidateHash, claimedPasswordHash);
+    if (!emailOk || !passwordOk) {
+      res.status(401).json({ error: 'Invalid admin email or password.' });
       return;
     }
-    res.json({ token: createAdminToken() });
+    res.json({ token: createAdminToken(claimedEmail), email: claimedEmail });
   });
 
   app.get('/api/admin/verify', requireAdminToken, (_req, res) => {
-    res.json({ valid: true });
+    res.json({ valid: true, email: res.locals.adminEmail });
   });
 
   app.post('/api/admin/logout', (_req, res) => {

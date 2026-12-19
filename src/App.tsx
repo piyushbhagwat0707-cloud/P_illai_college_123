@@ -10,26 +10,34 @@ import { DetailPage } from './pages/DetailPage';
 import { GoogleFormPage } from './pages/GoogleFormPage';
 import { HomePage } from './pages/HomePage';
 
+function PublicLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
+      <Navbar />
+      <main className="flex-1">{children}</main>
+      <Footer />
+    </div>
+  );
+}
+
 export default function App() {
   return (
     <ErrorBoundary>
       <ThemeProvider>
         <AuthProvider>
           <BrowserRouter>
-            <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
-              <Navbar />
-              <main className="flex-1">
-                <Routes>
-                  <Route path="/" element={<HomePage />} />
-                  <Route path="/browse" element={<BrowsePage />} />
-                  <Route path="/form" element={<GoogleFormPage />} />
-                  <Route path="/problems/:id" element={<DetailPage />} />
-                  <Route path="/admin" element={<AdminPage />} />
-                  <Route path="*" element={<Navigate to="/" replace />} />
-                </Routes>
-              </main>
-              <Footer />
-            </div>
+            <Routes>
+              {/* Standalone separate Admin Panel (own layout, login, and sidebar) */}
+              <Route path="/admin" element={<AdminPage />} />
+              <Route path="/admin/*" element={<AdminPage />} />
+
+              {/* Public participant portal */}
+              <Route path="/" element={<PublicLayout><HomePage /></PublicLayout>} />
+              <Route path="/browse" element={<PublicLayout><BrowsePage /></PublicLayout>} />
+              <Route path="/form" element={<PublicLayout><GoogleFormPage /></PublicLayout>} />
+              <Route path="/problems/:id" element={<PublicLayout><DetailPage /></PublicLayout>} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
           </BrowserRouter>
         </AuthProvider>
       </ThemeProvider>
